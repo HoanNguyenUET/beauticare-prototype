@@ -1,5 +1,5 @@
-import { renderBusinessRoutePage } from "@/src/server/business/pages";
+import { renderStaffListPage } from "@/src/server/business/staffPages";
 
 export default function BusinessStaffPage() {
-  return renderBusinessRoutePage("staff");
+  return renderStaffListPage();
 }

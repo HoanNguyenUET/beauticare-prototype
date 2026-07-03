@@ -106,7 +106,7 @@ describe("business navigation authorization", () => {
     expect(canAccessBusinessRoute(accountant, "settings")).toBe(false);
   });
 
-  it("uses Manager configurable permissions for staff and settings routes", () => {
+  it("lets Managers view staff read-only while keeping settings permission gated", () => {
     const managerWithoutOverrides = context(BusinessRole.MANAGER, [
       "service.crud",
       "schedule.view_all",
@@ -124,7 +124,7 @@ describe("business navigation authorization", () => {
       "staff.create"
     ]);
 
-    expect(canAccessBusinessRoute(managerWithoutOverrides, "staff")).toBe(false);
+    expect(canAccessBusinessRoute(managerWithoutOverrides, "staff")).toBe(true);
     expect(canAccessBusinessRoute(managerWithoutOverrides, "settings")).toBe(false);
     expect(canAccessBusinessRoute(managerWithStaff, "staff")).toBe(true);
   });

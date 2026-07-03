@@ -4,20 +4,27 @@ import {
   BusinessAuthMethod,
   BusinessRole,
   CustomerAccountType,
-  PrismaClient
+  PrismaClient,
+  RoleTemplate
 } from "@prisma/client";
 import { NextRequest } from "next/server";
 import { afterAll, describe, expect, it } from "vitest";
 import { POST as changePasswordPost } from "../../app/api/auth/business/change-password/route";
 import { POST as businessLoginPost } from "../../app/api/auth/business/login/route";
+import { POST as resetBusinessPasswordPost } from "../../app/api/auth/business/reset-password/route";
 import { POST as registerOwnerPost } from "../../app/api/auth/business/register-owner/route";
 import { POST as clientLoginPost } from "../../app/api/auth/client/login/route";
 import { POST as clientRegisterPost } from "../../app/api/auth/client/register/route";
+import { POST as staffCollectionPost } from "../../app/api/business/staff/route";
+import { PUT as staffPermissionsPut } from "../../app/api/business/staff/[id]/permissions/route";
+import { POST as staffResetPasswordPost } from "../../app/api/business/staff/[id]/reset-password/route";
+import { PATCH as bookingSettingsPatch } from "../../app/api/business/settings/booking/route";
 import { GET as clientContextGet } from "../../app/api/client/context/route";
 import { GET as meGet } from "../../app/api/auth/me/route";
 import { POST as logoutPost } from "../../app/api/auth/logout/route";
 import { hashPassword } from "../../src/domain/identity/password";
 import { AUTH_SESSION_COOKIE, BUSINESS_TEMP_COOKIE } from "../../src/server/auth/constants";
+import { sha256 } from "../../src/server/auth/crypto";
 
 const prisma = new PrismaClient();
 
@@ -33,9 +40,14 @@ function uniqueSalonCode() {
   return `T${randomUUID().replace(/-/g, "").slice(0, 5).toUpperCase()}`;
 }
 
-function jsonRequest(path: string, body: Record<string, unknown>, cookie?: string) {
+function jsonRequest(
+  path: string,
+  body: Record<string, unknown>,
+  cookie?: string,
+  method = "POST"
+) {
   return new NextRequest(new URL(path, "http://localhost"), {
-    method: "POST",
+    method,
     headers: {
       "content-type": "application/json",
       ...(cookie ? { cookie } : {})
@@ -106,10 +118,16 @@ async function createStaffFixture(input?: {
   status?: BusinessAccountStatus;
   passwordChanged?: boolean;
   password?: string;
+  role?: BusinessRole;
+  salonId?: string;
+  salonCode?: string;
+  usernameSuffix?: string;
 }) {
-  const salon = await createSalonFixture();
+  const salon = input?.salonId
+    ? { id: input.salonId, code: input.salonCode ?? uniqueSalonCode() }
+    : await createSalonFixture();
   const password = input?.password ?? "BeautyCare123!";
-  const username = `${salon.code}_staff`;
+  const username = `${salon.code}_${input?.usernameSuffix ?? "staff"}`;
   const staff = await prisma.businessAccount.create({
     data: {
       salonId: salon.id,
@@ -117,15 +135,33 @@ async function createStaffFixture(input?: {
       email: `staff-${uniqueSuffix()}@example.com`,
       phone: "7145552222",
       name: "Test Staff",
-      role: BusinessRole.TECHNICIAN,
+      role: input?.role ?? BusinessRole.TECHNICIAN,
       status: input?.status ?? BusinessAccountStatus.CREATED,
       passwordHash: await hashPassword(password),
       passwordChanged: input?.passwordChanged ?? false,
-      authMethod: null
+      authMethod: null,
+      managerTemplate: input?.role === BusinessRole.MANAGER ? RoleTemplate.CUSTOM : null
     }
   });
 
   return { salon, staff, username, password };
+}
+
+async function loginBusinessCookie(input:
+  | { accountType: "OWNER"; email: string; password: string }
+  | { accountType: "STAFF"; username: string; password: string }) {
+  const response = await businessLoginPost(
+    jsonRequest("/api/auth/business/login", input)
+  );
+
+  expect(response.status).toBe(200);
+  return cookieHeader(response, AUTH_SESSION_COOKIE);
+}
+
+function routeParams(id: string) {
+  return {
+    params: Promise.resolve({ id })
+  };
 }
 
 describe("auth API routes", () => {
@@ -401,5 +437,321 @@ describe("auth API routes", () => {
     expect(body.context.account.email).toBe(email);
     expect(body.context.account.name).toBe("Context Test");
     expect(JSON.stringify(body.context.account)).not.toContain("passwordHash");
+  });
+
+  it("enforces staff.create permission for staff creation by role", async () => {
+    const ownerFixture = await createOwnerFixture(`staff-owner-${uniqueSuffix()}@example.com`);
+    const ownerCookie = await loginBusinessCookie({
+      accountType: "OWNER",
+      email: ownerFixture.owner.email ?? "",
+      password: ownerFixture.password
+    });
+    const managerFixture = await createStaffFixture({
+      salonId: ownerFixture.salon.id,
+      salonCode: ownerFixture.salon.code,
+      role: BusinessRole.MANAGER,
+      status: BusinessAccountStatus.ACTIVE,
+      passwordChanged: true,
+      usernameSuffix: `manager_${uniqueSuffix()}`
+    });
+    const managerCookie = await loginBusinessCookie({
+      accountType: "STAFF",
+      username: managerFixture.username,
+      password: managerFixture.password
+    });
+
+    const denied = await staffCollectionPost(
+      jsonRequest(
+        "/api/business/staff",
+        {
+          name: "Denied Staff",
+          role: "RECEPTIONIST",
+          phone: "7145554455"
+        },
+        managerCookie
+      )
+    );
+    expect(denied.status).toBe(403);
+
+    await prisma.staffPermission.create({
+      data: {
+        staffId: managerFixture.staff.id,
+        permission: "staff.create",
+        granted: true,
+        updatedById: ownerFixture.owner.id
+      }
+    });
+
+    const granted = await staffCollectionPost(
+      jsonRequest(
+        "/api/business/staff",
+        {
+          name: "Allowed Staff",
+          role: "RECEPTIONIST",
+          phone: "7145554456"
+        },
+        managerCookie
+      )
+    );
+    const grantedBody = await granted.json();
+    expect(granted.status).toBe(201);
+    expect(grantedBody.staff.username).toMatch(new RegExp(`^${ownerFixture.salon.code}_allowed_staff`));
+    expect(grantedBody.tempPassword).toHaveLength(8);
+
+    for (const role of [BusinessRole.RECEPTIONIST, BusinessRole.TECHNICIAN, BusinessRole.ACCOUNTANT]) {
+      const fixture = await createStaffFixture({
+        salonId: ownerFixture.salon.id,
+        salonCode: ownerFixture.salon.code,
+        role,
+        status: BusinessAccountStatus.ACTIVE,
+        passwordChanged: true,
+        usernameSuffix: `${role.toLowerCase()}_${uniqueSuffix()}`
+      });
+      const cookie = await loginBusinessCookie({
+        accountType: "STAFF",
+        username: fixture.username,
+        password: fixture.password
+      });
+      const response = await staffCollectionPost(
+        jsonRequest(
+          "/api/business/staff",
+          {
+            name: `Denied ${role}`,
+            role: "TECHNICIAN",
+            phone: "7145554457"
+          },
+          cookie
+        )
+      );
+
+      expect(response.status).toBe(403);
+    }
+
+    const ownerCreate = await staffCollectionPost(
+      jsonRequest(
+        "/api/business/staff",
+        {
+          name: "Owner Created Manager",
+          role: "MANAGER",
+          phone: "7145554458",
+          managerTemplate: "OPERATIONS_MANAGER"
+        },
+        ownerCookie
+      )
+    );
+    const ownerCreateBody = await ownerCreate.json();
+    expect(ownerCreate.status).toBe(201);
+    expect(ownerCreateBody.staff.role).toBe("MANAGER");
+    expect(ownerCreateBody.staff.permissions["staff.create"]).toBe(true);
+    expect(ownerCreateBody.staff.permissions["salon.config"]).toBe(false);
+  });
+
+  it("denies salon config API writes for Receptionist, Technician, and Accountant", async () => {
+    const ownerFixture = await createOwnerFixture(`config-owner-${uniqueSuffix()}@example.com`);
+
+    for (const role of [BusinessRole.RECEPTIONIST, BusinessRole.TECHNICIAN, BusinessRole.ACCOUNTANT]) {
+      const fixture = await createStaffFixture({
+        salonId: ownerFixture.salon.id,
+        salonCode: ownerFixture.salon.code,
+        role,
+        status: BusinessAccountStatus.ACTIVE,
+        passwordChanged: true,
+        usernameSuffix: `config_${role.toLowerCase()}_${uniqueSuffix()}`
+      });
+      const cookie = await loginBusinessCookie({
+        accountType: "STAFF",
+        username: fixture.username,
+        password: fixture.password
+      });
+
+      const response = await bookingSettingsPatch(
+        jsonRequest(
+          "/api/business/settings/booking",
+          {
+            bufferMinutes: 5,
+            maxAdvanceDays: 30,
+            cancellationWindowMinutes: 1440,
+            noShowThresholdCount: 3,
+            noShowFeeCents: 0,
+            slotIntervalMinutes: 15
+          },
+          cookie,
+          "PATCH"
+        )
+      );
+      const body = await response.json();
+
+      expect(response.status).toBe(403);
+      expect(body.error.code).toBe("PERMISSION_DENIED");
+    }
+  });
+
+  it("allows only Owner to update configurable Manager permissions", async () => {
+    const ownerFixture = await createOwnerFixture(`perm-owner-${uniqueSuffix()}@example.com`);
+    const ownerCookie = await loginBusinessCookie({
+      accountType: "OWNER",
+      email: ownerFixture.owner.email ?? "",
+      password: ownerFixture.password
+    });
+    const target = await createStaffFixture({
+      salonId: ownerFixture.salon.id,
+      salonCode: ownerFixture.salon.code,
+      role: BusinessRole.MANAGER,
+      status: BusinessAccountStatus.ACTIVE,
+      passwordChanged: true,
+      usernameSuffix: `target_${uniqueSuffix()}`
+    });
+    const actorManager = await createStaffFixture({
+      salonId: ownerFixture.salon.id,
+      salonCode: ownerFixture.salon.code,
+      role: BusinessRole.MANAGER,
+      status: BusinessAccountStatus.ACTIVE,
+      passwordChanged: true,
+      usernameSuffix: `actor_${uniqueSuffix()}`
+    });
+    await prisma.staffPermission.create({
+      data: {
+        staffId: actorManager.staff.id,
+        permission: "staff.create",
+        granted: true,
+        updatedById: ownerFixture.owner.id
+      }
+    });
+    const managerCookie = await loginBusinessCookie({
+      accountType: "STAFF",
+      username: actorManager.username,
+      password: actorManager.password
+    });
+
+    const denied = await staffPermissionsPut(
+      jsonRequest(
+        `/api/business/staff/${target.staff.id}/permissions`,
+        {
+          permissions: {
+            "staff.create": true
+          }
+        },
+        managerCookie,
+        "PUT"
+      ),
+      routeParams(target.staff.id)
+    );
+    expect(denied.status).toBe(403);
+
+    const invalidPermission = await staffPermissionsPut(
+      jsonRequest(
+        `/api/business/staff/${target.staff.id}/permissions`,
+        {
+          permissions: {
+            "service.crud": false
+          }
+        },
+        ownerCookie,
+        "PUT"
+      ),
+      routeParams(target.staff.id)
+    );
+    const invalidBody = await invalidPermission.json();
+    expect(invalidPermission.status).toBe(422);
+    expect(invalidBody.error.code).toBe("PERMISSION_NOT_CONFIGURABLE");
+
+    const success = await staffPermissionsPut(
+      jsonRequest(
+        `/api/business/staff/${target.staff.id}/permissions`,
+        {
+          permissions: {
+            "staff.create": true,
+            "staff.delete": false,
+            "staff.reset_password": true
+          }
+        },
+        ownerCookie,
+        "PUT"
+      ),
+      routeParams(target.staff.id)
+    );
+    const successBody = await success.json();
+    expect(success.status).toBe(200);
+    expect(successBody.staff.permissions["staff.create"]).toBe(true);
+    expect(successBody.staff.permissions["staff.delete"]).toBe(false);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: {
+        action: "PERMISSION_CHANGE",
+        targetId: target.staff.id
+      }
+    });
+    expect(audit).toBeTruthy();
+  });
+
+  it("redeems staff QR reset once and rejects expired reset tokens", async () => {
+    const ownerFixture = await createOwnerFixture(`reset-owner-${uniqueSuffix()}@example.com`);
+    const ownerCookie = await loginBusinessCookie({
+      accountType: "OWNER",
+      email: ownerFixture.owner.email ?? "",
+      password: ownerFixture.password
+    });
+    const staffFixture = await createStaffFixture({
+      salonId: ownerFixture.salon.id,
+      salonCode: ownerFixture.salon.code,
+      status: BusinessAccountStatus.ACTIVE,
+      passwordChanged: true,
+      usernameSuffix: `reset_${uniqueSuffix()}`
+    });
+
+    const reset = await staffResetPasswordPost(
+      jsonRequest(`/api/business/staff/${staffFixture.staff.id}/reset-password`, {}, ownerCookie),
+      routeParams(staffFixture.staff.id)
+    );
+    const resetBody = await reset.json();
+    expect(reset.status).toBe(200);
+    expect(resetBody.reset.qrSvg).toContain("<svg");
+    expect(resetBody.reset.fallbackCode).toMatch(/^[A-F0-9]{4}-[A-F0-9]{4}$/);
+
+    const redeemed = await resetBusinessPasswordPost(
+      jsonRequest("/api/auth/business/reset-password", {
+        token: resetBody.reset.qrToken,
+        newPassword: "NewStaff456",
+        confirmPassword: "NewStaff456"
+      })
+    );
+    expect(redeemed.status).toBe(200);
+    expect(redeemed.headers.get("set-cookie")).toContain(AUTH_SESSION_COOKIE);
+
+    const reused = await resetBusinessPasswordPost(
+      jsonRequest("/api/auth/business/reset-password", {
+        token: resetBody.reset.qrToken,
+        newPassword: "Another456",
+        confirmPassword: "Another456"
+      })
+    );
+    const reusedBody = await reused.json();
+    expect(reused.status).toBe(401);
+    expect(reusedBody.error.code).toBe("QR_USED");
+
+    const expiredReset = await staffResetPasswordPost(
+      jsonRequest(`/api/business/staff/${staffFixture.staff.id}/reset-password`, {}, ownerCookie),
+      routeParams(staffFixture.staff.id)
+    );
+    const expiredBody = await expiredReset.json();
+    await prisma.authToken.update({
+      where: {
+        tokenHash: sha256(expiredBody.reset.qrToken)
+      },
+      data: {
+        expiresAt: new Date(Date.now() - 1000)
+      }
+    });
+
+    const expired = await resetBusinessPasswordPost(
+      jsonRequest("/api/auth/business/reset-password", {
+        token: expiredBody.reset.qrToken,
+        newPassword: "Expired456",
+        confirmPassword: "Expired456"
+      })
+    );
+    const expiredError = await expired.json();
+    expect(expired.status).toBe(401);
+    expect(expiredError.error.code).toBe("QR_EXPIRED");
   });
 });

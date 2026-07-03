@@ -11,6 +11,7 @@ import bcrypt from "bcrypt";
 import { generateSalonCode } from "../src/domain/identity/salonCode";
 import { generateStaffUsername } from "../src/domain/identity/staffUsername";
 import { createAuditLog } from "../src/server/audit/createAuditLog";
+import { ensureSalonConfigDefaults } from "../src/server/business/salonConfigDefaults";
 
 const prisma = new PrismaClient();
 
@@ -98,7 +99,10 @@ async function main() {
       phone: "7145551234",
       address: "123 Bolsa Ave, Westminster, CA 92683",
       timezone: "America/Los_Angeles",
-      isPrimary: true
+      isPrimary: true,
+      isActive: true,
+      taxRateBps: 875,
+      taxName: "Sales Tax"
     },
     create: {
       id: seedIds.location,
@@ -107,8 +111,16 @@ async function main() {
       phone: "7145551234",
       address: "123 Bolsa Ave, Westminster, CA 92683",
       timezone: "America/Los_Angeles",
-      isPrimary: true
+      isPrimary: true,
+      isActive: true,
+      taxRateBps: 875,
+      taxName: "Sales Tax"
     }
+  });
+
+  await ensureSalonConfigDefaults(prisma, {
+    salonId: salon.id,
+    locationIds: [location.id]
   });
 
   const owner = await prisma.businessAccount.upsert({

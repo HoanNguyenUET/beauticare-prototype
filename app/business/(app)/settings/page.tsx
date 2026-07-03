@@ -1,5 +1,5 @@
-import { renderBusinessRoutePage } from "@/src/server/business/pages";
+import { renderSalonSettingsIndexPage } from "@/src/server/business/salonConfigPages";
 
 export default function BusinessSettingsPage() {
-  return renderBusinessRoutePage("settings");
+  return renderSalonSettingsIndexPage();
 }

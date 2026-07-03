@@ -50,38 +50,148 @@ enum AuthPortal {
   CLIENT
 }
 
-model Salon {
-  id        String   @id @default(uuid()) @db.Uuid
-  code      String   @unique @db.VarChar(10)
-  name      String   @db.VarChar(100)
-  phone     String?  @db.VarChar(20)
-  address   String?  @db.VarChar(200)
-  metadata  Json?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+enum DayOfWeek {
+  MON
+  TUE
+  WED
+  THU
+  FRI
+  SAT
+  SUN
+}
 
-  locations        Location[]
-  businessAccounts BusinessAccount[]
+enum TipPolicyType {
+  TECH_100
+  SPLIT
+  CUSTOM
+}
+
+enum MembershipTierCondition {
+  TOTAL_SPEND_CENTS
+  TOTAL_VISITS
+}
+
+model Salon {
+  id            String   @id @default(uuid()) @db.Uuid
+  code          String   @unique @db.VarChar(10)
+  name          String   @db.VarChar(100)
+  phone         String?  @db.VarChar(20)
+  address       String?  @db.VarChar(200)
+  description   String?  @db.VarChar(500)
+  logoUrl       String?  @db.VarChar(500)
+  coverImageUrl String?  @db.VarChar(500)
+  socialLinks   Json?
+  metadata      Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  locations               Location[]
+  businessAccounts        BusinessAccount[]
+  bookingPolicy           BookingPolicy?
+  tipPolicy               TipPolicy?
+  commissionDefaultPolicy CommissionDefaultPolicy?
+  membershipTiers         MembershipTier[]
 
   @@index([name])
 }
 
 model Location {
-  id        String   @id @default(uuid()) @db.Uuid
-  salonId   String   @db.Uuid
-  name      String   @db.VarChar(100)
-  phone     String?  @db.VarChar(20)
-  address   String   @db.VarChar(200)
-  timezone  String   @default("America/Los_Angeles") @db.VarChar(64)
-  isPrimary Boolean  @default(false)
-  metadata  Json?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(uuid()) @db.Uuid
+  salonId    String   @db.Uuid
+  name       String   @db.VarChar(100)
+  phone      String?  @db.VarChar(20)
+  address    String   @db.VarChar(200)
+  timezone   String   @default("America/Los_Angeles") @db.VarChar(64)
+  isPrimary  Boolean  @default(false)
+  isActive   Boolean  @default(true)
+  taxRateBps Int      @default(0)
+  taxName    String   @default("Sales Tax") @db.VarChar(80)
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  salon         Salon          @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  businessHours BusinessHour[]
+
+  @@unique([salonId, name])
+  @@index([salonId])
+  @@index([salonId, isActive])
+}
+
+model BusinessHour {
+  id           String    @id @default(uuid()) @db.Uuid
+  locationId   String    @db.Uuid
+  dayOfWeek    DayOfWeek
+  isClosed     Boolean   @default(false)
+  startMinutes Int?
+  endMinutes   Int?
+  sortOrder    Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  location Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+
+  @@unique([locationId, dayOfWeek, sortOrder])
+  @@index([locationId, dayOfWeek])
+}
+
+model BookingPolicy {
+  id                        String   @id @default(uuid()) @db.Uuid
+  salonId                   String   @unique @db.Uuid
+  bufferMinutes             Int      @default(5)
+  maxAdvanceDays            Int      @default(30)
+  cancellationWindowMinutes Int      @default(1440)
+  noShowThresholdCount      Int      @default(3)
+  noShowFeeCents            Int      @default(0)
+  slotIntervalMinutes       Int      @default(15)
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
+}
+
+model TipPolicy {
+  id                String        @id @default(uuid()) @db.Uuid
+  salonId           String        @unique @db.Uuid
+  type              TipPolicyType @default(TECH_100)
+  techPercentage    Int?
+  customDescription String?       @db.VarChar(500)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
+}
+
+model CommissionDefaultPolicy {
+  id            String    @id @default(uuid()) @db.Uuid
+  salonId       String    @unique @db.Uuid
+  rateBps       Int       @default(0)
+  effectiveDate DateTime? @db.Date
+  note          String?   @db.VarChar(500)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
+}
+
+model MembershipTier {
+  id                   String                  @id @default(uuid()) @db.Uuid
+  salonId              String                  @db.Uuid
+  name                 String                  @db.VarChar(80)
+  benefits             String                  @db.VarChar(500)
+  conditionType        MembershipTierCondition @default(TOTAL_SPEND_CENTS)
+  spendThresholdCents  Int                     @default(0)
+  visitThreshold       Int?
+  sortOrder            Int
+  isActive             Boolean                 @default(true)
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
 
   salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
 
   @@unique([salonId, name])
-  @@index([salonId])
+  @@unique([salonId, sortOrder])
+  @@index([salonId, isActive])
 }
 
 model BusinessAccount {

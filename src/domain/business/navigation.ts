@@ -100,7 +100,7 @@ const businessRoutes: Record<BusinessRouteId, BusinessMenuItem> = {
     description: "Quản lý tài khoản, quyền và trạng thái nhân viên",
     icon: "staff",
     bottomNav: false,
-    requiredAnyPermissions: ["staff.create", "staff.delete", "staff.reset_password"]
+    allowedRoles: [BusinessRole.OWNER, BusinessRole.MANAGER]
   },
   services: {
     id: "services",

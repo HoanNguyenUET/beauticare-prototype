@@ -26,7 +26,7 @@ export async function getBusinessShellContextFromCookies(): Promise<BusinessShel
   }
 
   const location = await prisma.location.findFirst({
-    where: { salonId: context.salon.id },
+    where: { salonId: context.salon.id, isActive: true },
     orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
     select: {
       id: true,

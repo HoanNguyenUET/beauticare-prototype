@@ -1,4 +1,4 @@
-import { BusinessRole } from "@prisma/client";
+import { BusinessRole, RoleTemplate } from "@prisma/client";
 
 export const permissionKeys = [
   "staff.create",
@@ -18,6 +18,7 @@ export const permissionKeys = [
 ] as const;
 
 export type PermissionKey = (typeof permissionKeys)[number];
+export type ConfigurableManagerPermission = (typeof configurableManagerPermissions)[number];
 
 export const configurableManagerPermissions = [
   "staff.create",
@@ -86,6 +87,28 @@ export function isPermissionKey(value: string): value is PermissionKey {
   return permissionKeys.includes(value as PermissionKey);
 }
 
+export function isConfigurableManagerPermission(
+  value: string
+): value is ConfigurableManagerPermission {
+  return configurableManagerPermissions.includes(value as ConfigurableManagerPermission);
+}
+
+export function managerTemplatePermissionDefaults(template: RoleTemplate | null | undefined) {
+  return Object.fromEntries(
+    configurableManagerPermissions.map((permission) => {
+      if (template === RoleTemplate.FULL_MANAGER) {
+        return [permission, true];
+      }
+
+      if (template === RoleTemplate.OPERATIONS_MANAGER) {
+        return [permission, permission !== "salon.config"];
+      }
+
+      return [permission, false];
+    })
+  ) as Record<ConfigurableManagerPermission, boolean>;
+}
+
 export function hasBusinessPermission(
   role: BusinessRole,
   permission: PermissionKey,
@@ -115,3 +138,11 @@ export function listBusinessPermissions(
   return permissionKeys.filter((permission) => hasBusinessPermission(role, permission, overrides));
 }
 
+export function listBusinessPermissionStates(
+  role: BusinessRole,
+  overrides: readonly PermissionOverride[] = []
+) {
+  return Object.fromEntries(
+    permissionKeys.map((permission) => [permission, hasBusinessPermission(role, permission, overrides)])
+  ) as Record<PermissionKey, boolean>;
+}

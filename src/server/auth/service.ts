@@ -33,6 +33,7 @@ import {
 import { getRequestIp } from "./request";
 import { createBusinessSession, createClientSession, revokeSession } from "./sessions";
 import { createAuditLog } from "@/src/server/audit/createAuditLog";
+import { ensureSalonConfigDefaults } from "@/src/server/business/salonConfigDefaults";
 import { prisma } from "@/src/server/db";
 
 function lockoutMessage(retryAfterSeconds: number) {
@@ -201,8 +202,16 @@ export async function registerOwner(request: NextRequest) {
         name: `${salonName} - Chi nhánh chính`,
         phone,
         address,
-        isPrimary: true
+        isPrimary: true,
+        isActive: true,
+        taxRateBps: 0,
+        taxName: "Sales Tax"
       }
+    });
+
+    await ensureSalonConfigDefaults(tx, {
+      salonId: salon.id,
+      locationIds: [location.id]
     });
 
     const owner = await tx.businessAccount.create({
