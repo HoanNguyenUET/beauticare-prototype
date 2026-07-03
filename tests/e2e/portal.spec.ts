@@ -23,7 +23,9 @@ test.beforeAll(async () => {
 
   await prisma.loginAttempt.deleteMany({
     where: {
-      portal: AuthPortal.BUSINESS
+      portal: {
+        in: [AuthPortal.BUSINESS, AuthPortal.CLIENT]
+      }
     }
   });
 });
@@ -47,6 +49,14 @@ async function loginStaff(page: Page, username: string) {
   await page.getByLabel("Mật khẩu *").fill(seedPassword);
   await page.getByRole("button", { name: "Đăng nhập" }).click();
   await expect(page).toHaveURL(/\/business$/);
+}
+
+async function loginCustomer(page: Page) {
+  await page.goto("/client/login");
+  await page.getByLabel("Email *").fill("owner@luxurynails.example");
+  await page.getByLabel("Mật khẩu *").fill(seedPassword);
+  await page.getByRole("button", { name: "Đăng nhập" }).click();
+  await expect(page).toHaveURL(/\/client\/account$/);
 }
 
 test("portal and login placeholders render", async ({ page }) => {
@@ -94,6 +104,46 @@ test("mobile business shell fits 375px width", async ({ page }) => {
   await loginOwner(page);
 
   await expect(page.getByRole("navigation", { name: "Điều hướng nhanh" })).toBeVisible();
+
+  const hasHorizontalOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth
+  );
+  expect(hasHorizontalOverflow).toBe(false);
+});
+
+test("guest opens client discovery with public salon seed", async ({ page }) => {
+  await page.goto("/client");
+
+  await expect(page.getByRole("heading", { name: "Tìm salon và dịch vụ" })).toBeVisible();
+  await expect(page.getByText("Luxury Nails").first()).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Điều hướng Client App" })).toBeVisible();
+});
+
+test("guest client account redirects to client login", async ({ page }) => {
+  await page.goto("/client/account");
+
+  await expect(page).toHaveURL(/\/client\/login$/);
+  await expect(page.getByRole("heading", { name: "Đăng nhập khách hàng" })).toBeVisible();
+});
+
+test("customer login sees account", async ({ page }) => {
+  await loginCustomer(page);
+
+  await expect(page.getByRole("heading", { name: "Tài khoản của tôi" })).toBeVisible();
+  await expect(page.getByText("owner@luxurynails.example").first()).toBeVisible();
+});
+
+test("mobile client shell shows required bottom navigation", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/client");
+
+  const bottomNav = page.getByRole("navigation", { name: "Điều hướng nhanh Client App" });
+  await expect(bottomNav).toBeVisible();
+  await expect(bottomNav.getByRole("link", { name: /Tìm/ })).toBeVisible();
+  await expect(bottomNav.getByRole("link", { name: /Lịch/ })).toBeVisible();
+  await expect(bottomNav.getByRole("link", { name: /Shop/ })).toBeVisible();
+  await expect(bottomNav.getByRole("link", { name: /Journal/ })).toBeVisible();
+  await expect(bottomNav.getByRole("link", { name: /Tài khoản/ })).toBeVisible();
 
   const hasHorizontalOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth

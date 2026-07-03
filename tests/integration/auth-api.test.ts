@@ -13,6 +13,7 @@ import { POST as businessLoginPost } from "../../app/api/auth/business/login/rou
 import { POST as registerOwnerPost } from "../../app/api/auth/business/register-owner/route";
 import { POST as clientLoginPost } from "../../app/api/auth/client/login/route";
 import { POST as clientRegisterPost } from "../../app/api/auth/client/register/route";
+import { GET as clientContextGet } from "../../app/api/client/context/route";
 import { GET as meGet } from "../../app/api/auth/me/route";
 import { POST as logoutPost } from "../../app/api/auth/logout/route";
 import { hashPassword } from "../../src/domain/identity/password";
@@ -368,5 +369,37 @@ describe("auth API routes", () => {
     expect(logoutAudit).toBeTruthy();
     expect(revokeAudit).toBeTruthy();
   });
-});
 
+  it("returns public client context without leaking business authorization data", async () => {
+    const response = await clientContextGet(getRequest("/api/client/context"));
+    const body = await response.json();
+    const serialized = JSON.stringify(body);
+
+    expect(response.status).toBe(200);
+    expect(body.context.account).toBeNull();
+    expect(body.context.publicSalons.length).toBeGreaterThan(0);
+    expect(serialized).not.toContain("permissions");
+    expect(serialized).not.toContain("BusinessAccount");
+    expect(serialized).not.toContain("OWNER");
+  });
+
+  it("returns the current customer account in client context", async () => {
+    const email = `client-context-${uniqueSuffix()}@example.com`;
+    const register = await clientRegisterPost(
+      jsonRequest("/api/auth/client/register", {
+        email,
+        password: "BeautyCare123!",
+        name: "Context Test"
+      })
+    );
+    const sessionCookie = cookieHeader(register, AUTH_SESSION_COOKIE);
+
+    const response = await clientContextGet(getRequest("/api/client/context", sessionCookie));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.context.account.email).toBe(email);
+    expect(body.context.account.name).toBe("Context Test");
+    expect(JSON.stringify(body.context.account)).not.toContain("passwordHash");
+  });
+});

@@ -7,9 +7,9 @@ const portals = [
     description: "Dành cho chủ salon và nhân viên vận hành."
   },
   {
-    href: "/client/login",
+    href: "/client",
     label: "Khách hàng",
-    description: "Dành cho khách đặt lịch và xem dịch vụ."
+    description: "Dành cho khách tìm salon, đặt lịch và xem dịch vụ."
   }
 ];
 
