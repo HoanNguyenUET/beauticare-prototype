@@ -6,3 +6,238 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+enum BusinessRole {
+  OWNER
+  MANAGER
+  RECEPTIONIST
+  TECHNICIAN
+  ACCOUNTANT
+}
+
+enum BusinessAccountStatus {
+  CREATED
+  ACTIVE
+  LOCKED
+}
+
+enum BusinessAuthMethod {
+  EMAIL
+  GOOGLE
+  APPLE
+}
+
+enum CustomerAccountType {
+  FULL
+  ANONYMOUS
+}
+
+enum RoleTemplate {
+  FULL_MANAGER
+  OPERATIONS_MANAGER
+  CUSTOM
+}
+
+enum AuthTokenType {
+  PASSWORD_RESET
+  TEMP_LOGIN
+  EMAIL_VERIFICATION
+  PORTABLE_PROFILE_OTP
+}
+
+enum AuthPortal {
+  BUSINESS
+  CLIENT
+}
+
+model Salon {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique @db.VarChar(10)
+  name      String   @db.VarChar(100)
+  phone     String?  @db.VarChar(20)
+  address   String?  @db.VarChar(200)
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  locations        Location[]
+  businessAccounts BusinessAccount[]
+
+  @@index([name])
+}
+
+model Location {
+  id        String   @id @default(uuid()) @db.Uuid
+  salonId   String   @db.Uuid
+  name      String   @db.VarChar(100)
+  phone     String?  @db.VarChar(20)
+  address   String   @db.VarChar(200)
+  timezone  String   @default("America/Los_Angeles") @db.VarChar(64)
+  isPrimary Boolean  @default(false)
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
+
+  @@unique([salonId, name])
+  @@index([salonId])
+}
+
+model BusinessAccount {
+  id               String                @id @default(uuid()) @db.Uuid
+  salonId          String                @db.Uuid
+  username         String?               @db.VarChar(50)
+  email            String?               @db.VarChar(255)
+  phone            String?               @db.VarChar(20)
+  name             String                @db.VarChar(100)
+  role             BusinessRole
+  status           BusinessAccountStatus @default(CREATED)
+  passwordHash     String                @db.VarChar(255)
+  passwordChanged  Boolean               @default(false)
+  authMethod       BusinessAuthMethod?
+  managerTemplate  RoleTemplate?
+  lockedAt         DateTime?
+  lockedById       String?               @db.Uuid
+  biometricEnabled Boolean               @default(false)
+  emailVerified    Boolean               @default(false)
+  lastLoginAt      DateTime?
+  metadata         Json?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  salon              Salon             @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  lockedBy           BusinessAccount?  @relation("BusinessAccountLockedBy", fields: [lockedById], references: [id], onDelete: SetNull)
+  lockedAccounts     BusinessAccount[] @relation("BusinessAccountLockedBy")
+  staffPermissions   StaffPermission[] @relation("StaffPermissionStaff")
+  updatedPermissions StaffPermission[] @relation("StaffPermissionUpdatedBy")
+  auditLogs          AuditLog[]        @relation("AuditActor")
+  authSessions       AuthSession[]     @relation("BusinessAuthSessions")
+  authTokens         AuthToken[]       @relation("BusinessAuthTokens")
+  createdAuthTokens  AuthToken[]       @relation("CreatedAuthTokens")
+
+  @@unique([salonId, username])
+  @@index([email])
+  @@index([salonId, role])
+  @@index([status])
+}
+
+model StaffPermission {
+  id          String   @id @default(uuid()) @db.Uuid
+  staffId     String   @db.Uuid
+  permission  String   @db.VarChar(50)
+  granted     Boolean  @default(true)
+  updatedById String   @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  staff     BusinessAccount @relation("StaffPermissionStaff", fields: [staffId], references: [id], onDelete: Cascade)
+  updatedBy BusinessAccount @relation("StaffPermissionUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([staffId, permission])
+  @@index([updatedById])
+}
+
+model CustomerAccount {
+  id            String              @id @default(uuid()) @db.Uuid
+  email         String?             @unique @db.VarChar(255)
+  name          String              @db.VarChar(100)
+  phone         String?             @db.VarChar(20)
+  avatarUrl     String?             @db.VarChar(500)
+  dateOfBirth   DateTime?           @db.Date
+  type          CustomerAccountType @default(FULL)
+  passwordHash  String?             @db.VarChar(255)
+  emailVerified Boolean             @default(false)
+  faceVector    Bytes?
+  metadata      Json?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  authSessions AuthSession[] @relation("CustomerAuthSessions")
+  authTokens   AuthToken[]   @relation("CustomerAuthTokens")
+
+  @@index([type])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  actorType  String?  @db.VarChar(50)
+  action     String   @db.VarChar(50)
+  targetType String?  @db.VarChar(50)
+  targetId   String?  @db.Uuid
+  before     Json?
+  after      Json?
+  ipAddress  String?  @db.VarChar(45)
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  actor BusinessAccount? @relation("AuditActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId, createdAt])
+  @@index([action, createdAt])
+}
+
+model LoginAttempt {
+  id             String     @id @default(uuid()) @db.Uuid
+  portal         AuthPortal
+  identifierHash String     @db.VarChar(64)
+  attempts       Int        @default(0)
+  firstFailedAt  DateTime   @default(now())
+  lastFailedAt   DateTime   @default(now())
+  lockedUntil    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  @@unique([portal, identifierHash])
+  @@index([lockedUntil])
+  @@index([lastFailedAt])
+}
+
+model AuthSession {
+  id                String    @id @default(uuid()) @db.Uuid
+  businessAccountId String?   @db.Uuid
+  customerAccountId String?   @db.Uuid
+  sessionTokenHash  String    @unique @db.VarChar(255)
+  deviceInfo        String?   @db.VarChar(255)
+  userAgent         String?   @db.VarChar(500)
+  ipAddress         String?   @db.VarChar(45)
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  businessAccount BusinessAccount? @relation("BusinessAuthSessions", fields: [businessAccountId], references: [id], onDelete: Cascade)
+  customerAccount CustomerAccount? @relation("CustomerAuthSessions", fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  @@index([businessAccountId])
+  @@index([customerAccountId])
+  @@index([expiresAt])
+  @@index([revokedAt])
+}
+
+model AuthToken {
+  id                         String        @id @default(uuid()) @db.Uuid
+  type                       AuthTokenType
+  tokenHash                  String        @unique @db.VarChar(255)
+  fallbackCodeHash           String?       @db.VarChar(255)
+  businessAccountId          String?       @db.Uuid
+  customerAccountId          String?       @db.Uuid
+  createdByBusinessAccountId String?       @db.Uuid
+  expiresAt                  DateTime
+  usedAt                     DateTime?
+  revokedAt                  DateTime?
+  metadata                   Json?
+  createdAt                  DateTime      @default(now())
+
+  businessAccount          BusinessAccount? @relation("BusinessAuthTokens", fields: [businessAccountId], references: [id], onDelete: Cascade)
+  customerAccount          CustomerAccount? @relation("CustomerAuthTokens", fields: [customerAccountId], references: [id], onDelete: Cascade)
+  createdByBusinessAccount BusinessAccount? @relation("CreatedAuthTokens", fields: [createdByBusinessAccountId], references: [id], onDelete: SetNull)
+
+  @@index([businessAccountId])
+  @@index([customerAccountId])
+  @@index([createdByBusinessAccountId])
+  @@index([type, expiresAt])
+  @@index([usedAt])
+}
